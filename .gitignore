@@ -1,0 +1,9 @@
+# Power BI temporary files
+*.pbix.tmp
+~$*.pbix
+*.pbix.lock
+Backup*.pbix
+
+# OS generated files
+.DS_Store
+Thumbs.db

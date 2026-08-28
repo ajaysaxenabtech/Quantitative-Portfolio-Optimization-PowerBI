@@ -1,0 +1,145 @@
+// ==========================================
+// 1. HELPER MEASURES & DISCONNECTED TABLES
+// ==========================================
+
+// Measure: SelectedDuration
+SelectedDuration = SELECTEDVALUE ( 'DurationDays'[DurationDays], 90 )
+
+// Measure: Is_Fund_Selected (Virtual Relationship for disconnected Weight table)
+Is_Fund_Selected = 
+VAR CurrentFund = SELECTEDVALUE ( 'FundWeights'[Fund_Name] )
+VAR SelectedFunds = VALUES ( 'all_funds_data'[Fund_Name] )
+RETURN
+    IF ( CurrentFund IN SelectedFunds, 1, 0 )
+
+// ==========================================
+// 2. PORTFOLIO RISK (COVARIANCE MATRIX)
+// ==========================================
+
+// Measure: Portfolio_Risk (Daily)
+Portfolio_Risk =
+VAR nDays    = [SelectedDuration]
+VAR SelFunds = VALUES ( 'all_funds_data'[Fund_Name] )
+VAR MaxDate  = CALCULATE ( MAX ( 'all_funds_data'[Date] ), ALL ( 'all_funds_data'[Fund_Name] ) )
+VAR MinDate  = MaxDate - nDays
+
+// Weights Normalization
+VAR WeightsTbl =
+    SELECTCOLUMNS (
+        SelFunds,
+        "Fund", 'all_funds_data'[Fund_Name],
+        "RawW", VAR f = 'all_funds_data'[Fund_Name]
+                VAR raw = LOOKUPVALUE ( 'FundWeights'[Weight], 'FundWeights'[Fund_Name], f )
+                RETURN IF ( ISBLANK ( raw ) || raw = 0, 1, raw )
+    )
+VAR TotalW = SUMX ( WeightsTbl, [RawW] )
+VAR WNorm  = ADDCOLUMNS ( WeightsTbl, "W", DIVIDE ( [RawW], TotalW ) )
+
+// Filtered Returns Table
+VAR RetTbl =
+    FILTER (
+        ALLSELECTED ( 'all_funds_data' ),
+        'all_funds_data'[Date] >= MinDate
+            && 'all_funds_data'[Date] <= MaxDate
+            && NOT ( ISBLANK ( 'all_funds_data'[Delta] ) )
+    )
+
+// Mean Return per Fund
+VAR MeanTbl =
+    SELECTCOLUMNS (
+        SelFunds,
+        "Fund", 'all_funds_data'[Fund_Name],
+        "Mean", VAR f = 'all_funds_data'[Fund_Name]
+                VAR m = AVERAGEX ( FILTER ( RetTbl, 'all_funds_data'[Fund_Name] = f ), 'all_funds_data'[Delta] )
+                RETURN m
+    )
+
+VAR nDates = COUNTROWS ( DISTINCT ( SELECTCOLUMNS ( RetTbl, "D", 'all_funds_data'[Date] ) ) )
+
+// Covariance Matrix
+VAR CovTbl =
+    ADDCOLUMNS (
+        GENERATE (
+            SELECTCOLUMNS ( SelFunds, "F1", 'all_funds_data'[Fund_Name] ),
+            SELECTCOLUMNS ( SelFunds, "F2", 'all_funds_data'[Fund_Name] )
+        ),
+        "Cov",
+            VAR fi = [F1]
+            VAR fj = [F2]
+            VAR mi = MAXX ( FILTER ( MeanTbl, [Fund] = fi ), [Mean] )
+            VAR mj = MAXX ( FILTER ( MeanTbl, [Fund] = fj ), [Mean] )
+            VAR RetI = SELECTCOLUMNS ( FILTER ( RetTbl, 'all_funds_data'[Fund_Name] = fi ), "DateI", 'all_funds_data'[Date], "RI", 'all_funds_data'[Delta] )
+            VAR RetJ = SELECTCOLUMNS ( FILTER ( RetTbl, 'all_funds_data'[Fund_Name] = fj ), "DateJ", 'all_funds_data'[Date], "RJ", 'all_funds_data'[Delta] )
+            VAR Joined = FILTER ( CROSSJOIN ( RetI, RetJ ), [DateI] = [DateJ] )
+            RETURN
+                IF ( nDates > 1, DIVIDE ( SUMX ( Joined, ( [RI] - mi ) * ( [RJ] - mj ) ), nDates - 1 ), BLANK() )
+    )
+
+// Portfolio Variance & Risk
+VAR PfVar =
+    SUMX (
+        CovTbl,
+        VAR wi = MAXX ( FILTER ( WNorm, [Fund] = [F1] ), [W] )
+        VAR wj = MAXX ( FILTER ( WNorm, [Fund] = [F2] ), [W] )
+        RETURN wi * wj * [Cov]
+    )
+
+RETURN SQRT ( PfVar )
+
+// Measure: Portfolio_Risk_Annualised
+Portfolio_Risk_Annualised = [Portfolio_Risk] * SQRT ( 252 )
+
+// ==========================================
+// 3. PORTFOLIO RETURNS
+// ==========================================
+
+// Measure: Portfolio_Avg_Daily_Return
+Portfolio_Avg_Daily_Return = 
+VAR nDays    = [SelectedDuration]
+VAR SelFunds = VALUES ( 'all_funds_data'[Fund_Name] )
+VAR MaxDate  = CALCULATE ( MAX ( 'all_funds_data'[Date] ), ALL ( 'all_funds_data'[Fund_Name] ) )
+VAR MinDate  = MaxDate - nDays
+
+VAR WeightsTbl =
+    SELECTCOLUMNS ( SelFunds, "Fund", 'all_funds_data'[Fund_Name], "RawW", VAR f = 'all_funds_data'[Fund_Name] VAR raw = LOOKUPVALUE ( 'FundWeights'[Weight], 'FundWeights'[Fund_Name], f ) RETURN IF ( ISBLANK ( raw ) || raw = 0, 1, raw ) )
+VAR TotalW = SUMX ( WeightsTbl, [RawW] )
+VAR WNorm  = ADDCOLUMNS ( WeightsTbl, "W", DIVIDE ( [RawW], TotalW ) )
+
+VAR RetTbl = FILTER ( ALLSELECTED ( 'all_funds_data' ), 'all_funds_data'[Date] >= MinDate && 'all_funds_data'[Date] <= MaxDate && NOT ( ISBLANK ( 'all_funds_data'[Delta] ) ) )
+
+RETURN SUMX ( WNorm, VAR f = [Fund] VAR w = [W] VAR meanRet = AVERAGEX ( FILTER ( RetTbl, 'all_funds_data'[Fund_Name] = f ), 'all_funds_data'[Delta] ) RETURN w * meanRet )
+
+// Measure: Portfolio_Cumulative_Return
+Portfolio_Cumulative_Return = 
+VAR nDays    = [SelectedDuration]
+VAR SelFunds = VALUES ( 'all_funds_data'[Fund_Name] )
+VAR MaxDate  = CALCULATE ( MAX ( 'all_funds_data'[Date] ), ALL ( 'all_funds_data'[Fund_Name] ) )
+VAR MinDate  = MaxDate - nDays
+
+VAR WeightsTbl = SELECTCOLUMNS ( SelFunds, "Fund", 'all_funds_data'[Fund_Name], "RawW", VAR f = 'all_funds_data'[Fund_Name] VAR raw = LOOKUPVALUE ( 'FundWeights'[Weight], 'FundWeights'[Fund_Name], f ) RETURN IF ( ISBLANK ( raw ) || raw = 0, 1, raw ) )
+VAR TotalW = SUMX ( WeightsTbl, [RawW] )
+VAR WNorm  = ADDCOLUMNS ( WeightsTbl, "W", DIVIDE ( [RawW], TotalW ) )
+
+VAR RetTbl = FILTER ( ALLSELECTED ( 'all_funds_data' ), 'all_funds_data'[Date] >= MinDate && 'all_funds_data'[Date] <= MaxDate && NOT ( ISBLANK ( 'all_funds_data'[Delta] ) ) )
+
+VAR DailyPfReturns =
+    ADDCOLUMNS (
+        DISTINCT ( SELECTCOLUMNS ( RetTbl, "Date", 'all_funds_data'[Date] ) ),
+        "PfRet", VAR currDate = [Date] VAR dailyRet = SUMX ( WNorm, VAR f = [Fund] VAR w = [W] VAR ret = MAXX ( FILTER ( RetTbl, 'all_funds_data'[Date] = currDate && 'all_funds_data'[Fund_Name] = f ), 'all_funds_data'[Delta] ) RETURN IF ( ISBLANK ( ret ), 0, w * ret ) ) RETURN dailyRet
+    )
+
+RETURN PRODUCTX ( DailyPfReturns, 1 + [PfRet] ) - 1
+
+// Measure: Portfolio_CAGR
+Portfolio_CAGR = POWER(1 + [Portfolio_Cumulative_Return], 252 / [SelectedDuration]) - 1
+
+// ==========================================
+// 4. SHARPE RATIO
+// ==========================================
+
+// Measure: Portfolio_Sharpe_Ratio
+Portfolio_Sharpe_Ratio = 
+VAR RiskFreeRate = SELECTEDVALUE('RiskFreeRates'[RiskFreeRate], 0.065) 
+VAR AnnReturn = [Portfolio_Avg_Daily_Return] * 252
+VAR AnnRisk = [Portfolio_Risk] * SQRT ( 252 )
+RETURN DIVIDE ( AnnReturn - RiskFreeRate, AnnRisk, 0 )

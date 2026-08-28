@@ -1,0 +1,16 @@
+Date,Fund_Name,Nav,Delta
+2023-01-01,Alpha_Equity_Fund,100.00,0.00
+2023-01-02,Alpha_Equity_Fund,101.50,0.015
+2023-01-03,Alpha_Equity_Fund,100.80,-0.0069
+2023-01-04,Alpha_Equity_Fund,102.20,0.0139
+2023-01-05,Alpha_Equity_Fund,103.00,0.0078
+2023-01-01,Beta_Bond_Fund,50.00,0.00
+2023-01-02,Beta_Bond_Fund,50.10,0.002
+2023-01-03,Beta_Bond_Fund,50.15,0.001
+2023-01-04,Beta_Bond_Fund,50.20,0.001
+2023-01-05,Beta_Bond_Fund,50.25,0.001
+2023-01-01,Gamma_Gold_ETF,200.00,0.00
+2023-01-02,Gamma_Gold_ETF,202.00,0.01
+2023-01-03,Gamma_Gold_ETF,199.00,-0.0148
+2023-01-04,Gamma_Gold_ETF,205.00,0.0301
+2023-01-05,Gamma_Gold_ETF,206.50,0.0073
